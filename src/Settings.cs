@@ -1,0 +1,32 @@
+using System.Text.Json;
+
+namespace PixelWorkers;
+
+public class Settings
+{
+    public const int MinZoom = 1, MaxZoom = 5;
+    int _zoom = 2;
+    /// <summary>Screen pixels for one pixel of the art.</summary>
+    public int Zoom { get => _zoom; set => _zoom = Math.Clamp(value, MinZoom, MaxZoom); }
+    public bool Stroll { get; set; } = true;
+    public bool Gauges { get; set; } = true;
+    int _clear;
+    /// <summary>How see-through the gauges are, in percent. Never fully, or they could not be found again.</summary>
+    public int GaugeClear { get => _clear; set => _clear = Math.Clamp(value, 0, 90); }
+    public HashSet<Tool> Hidden { get; set; } = [];
+
+    static readonly string File = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PixelWorkers", "settings.json");
+
+    public static Settings Load()
+    {
+        try { return JsonSerializer.Deserialize<Settings>(System.IO.File.ReadAllText(File)) ?? new(); }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new(); }
+    }
+
+    public void Save()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(File)!);
+        System.IO.File.WriteAllText(File, JsonSerializer.Serialize(this));
+    }
+}
