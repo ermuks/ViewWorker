@@ -231,6 +231,7 @@ public class Stage : Overlay
     public Stage(Settings settings)
     {
         _settings = settings;
+        Sprites.SetRoles(settings.Roles);
         _actors.Add(new Actor(new Project(Tool.Gear, "gear", "설정", Activity.Idle, DateTimeOffset.Now, true, "")));
         Text = "Pixel Workers";
         Cursor = Cursors.Hand;

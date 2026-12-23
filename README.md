@@ -1,7 +1,7 @@
 # Pixel Workers
 
 작업표시줄 위에 사는 픽셀 캐릭터가 Codex, Claude, Antigravity 프로젝트의 상태를 보여줍니다.
-캐릭터 하나가 프로젝트 하나입니다. (로봇 Codex, 곰 Claude, 우주인 Antigravity)
+캐릭터 하나가 프로젝트 하나입니다. 누가 어떤 앱을 맡을지는 설정에서 27종 중에 고릅니다. (처음에는 로봇 Codex, 곰 Claude, 우주인 Antigravity)
 
 - 설치: [최신 릴리스](https://github.com/ermuks/ViewWorker/releases/latest)의 `PixelWorkers.zip`을 풀고 `PixelWorkers.exe` 실행 ([.NET 11 데스크톱 런타임](https://dotnet.microsoft.com/download/dotnet/11.0) 필요)
 - 업데이트: 새 버전이 나오면 다운로드 표지판을 든 쥐가 나타납니다. 더블클릭하면 바로 업데이트됩니다

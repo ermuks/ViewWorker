@@ -13,6 +13,7 @@ public class Settings
     int _clear;
     /// <summary>How see-through the gauges are, in percent. Never fully, or they could not be found again.</summary>
     public int GaugeClear { get => _clear; set => _clear = Math.Clamp(value, 0, 90); }
+    public Dictionary<Tool, string> Roles { get; set; } = [];
     public HashSet<Tool> Hidden { get; set; } = [];
 
     static readonly string File = Path.Combine(

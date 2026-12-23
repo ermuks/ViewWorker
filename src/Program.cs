@@ -92,6 +92,22 @@ static class Program
     static void SaveSheet(string file)
     {
         const int s = 4;
+        if (Path.GetFileName(file).StartsWith("crowd"))
+        {
+            Pose[] show = [Pose.Walk, Pose.Work, Pose.Sleep, Pose.Ask];
+            using var all = new Bitmap(4 * Sprites.W * 6, (Sprites.Characters.Count + 2) / 3 * Sprites.H * 3);
+            using (var g = Graphics.FromImage(all))
+            {
+                g.Clear(Color.SlateGray);
+                g.InterpolationMode = InterpolationMode.NearestNeighbor; g.PixelOffsetMode = PixelOffsetMode.Half;
+                for (var i = 0; i < Sprites.Characters.Count; i++)
+                    for (var p = 0; p < 4; p++)
+                        g.DrawImage(Sprites.Get(Sprites.Characters[i].Id, show[p], 2, false),
+                            new Rectangle((i % 3 * 4 + p) * Sprites.W * 2, i / 3 * Sprites.H * 3, Sprites.W * 2, Sprites.H * 2));
+            }
+            all.Save(file);
+            return;
+        }
         var poses = Enum.GetValues<Pose>();
         using var bmp = new Bitmap(poses.Length * Sprites.W * s, 10 * Sprites.H * s);
         using (var g = Graphics.FromImage(bmp))

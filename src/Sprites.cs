@@ -6,7 +6,7 @@ namespace PixelWorkers;
 public enum Pose { Walk, Sit, Sleep, Work, Ask, Cheer, Held }
 
 /// <summary>Draws every character in code: a head per tool on shared bodies, then one automatic outline.</summary>
-public static class Sprites
+public static partial class Sprites
 {
     public const int W = 50, H = 32;   // the feet stand on row H-2
     public const int CenterX = 24;
@@ -75,28 +75,30 @@ public static class Sprites
                     ['n'] = 0xFFFF6F8C, ['E'] = 0xFF2C2438, ['e'] = 0xFFFFFFFF },
             0xFFFFC857, 0xFFAEB5CB, 0xFF8189A6, 0xFF3FBF7F, 0xFFFFFFFF, 0xFFFFFFFF);
 
-    static Look Of(Tool t) => t == Tool.Mouse ? Mouse : Looks[(int)t];
+
 
     const uint Outline = 0xFF1A1A24, Glow = 0xFFFFEB3B, Wood = 0xFFCB9058, WoodDark = 0xFF8E5A3C, Metal = 0xFF6A7390,
                Black = 0xFF1B2036, Yellow = 0xFFFFD23F, White = 0xFFFFFFFF, Green = 0xFF4CD07D, Seat = 0xFFD9566B;
     static readonly uint[] Code = [0xFF6BE3FF, 0xFFFFB86B, 0xFF8BF59A, 0xFFFF8AC4, 0xFFFFE97A];
 
-    static readonly Dictionary<(Tool, Pose, int, bool, bool), Bitmap> Cache = [];
+    static readonly Dictionary<(string, Pose, int, bool, bool), Bitmap> Cache = [];
 
     public static int Frames(Pose p) => p switch { Pose.Walk => 4, Pose.Sit => 1, Pose.Sleep => 4, Pose.Work => 8, Pose.Ask => 4, _ => 2 };
 
-    public static Bitmap Get(Tool tool, Pose pose, int frame, bool left, bool glow = false)
+    public static Bitmap Get(Tool tool, Pose pose, int frame, bool left, bool glow = false) => Get(RoleOf(tool), pose, frame, left, glow);
+
+    public static Bitmap Get(string who, Pose pose, int frame, bool left, bool glow = false)
     {
-        if (tool == Tool.Mouse && pose != Pose.Held) pose = Pose.Walk;
-        frame = tool == Tool.Gear ? frame & 3 : frame % Frames(pose);
-        if (tool == Tool.Gear) { pose = Pose.Walk; frame %= 4; }
+        if (who == "mouse" && pose != Pose.Held) pose = Pose.Walk;
+        frame = who == "gear" ? frame & 3 : frame % Frames(pose);
+        if (who == "gear") { pose = Pose.Walk; frame %= 4; }
         else if (pose is Pose.Work or Pose.Ask or Pose.Cheer) left = false;   // screen, megaphone and tick are not mirrored
-        if (Cache.TryGetValue((tool, pose, frame, left, glow), out var b)) return b;
+        if (Cache.TryGetValue((who, pose, frame, left, glow), out var b)) return b;
         var px = new uint[W * H];
         var fx = new uint[W * H];          // signs around the character, which never light up with it
-        if (tool == Tool.Gear) DrawGear(px, frame, left);
-        else if (tool == Tool.Mouse) DrawMouse(px, frame, pose == Pose.Held);
-        else Draw(px, fx, Of(tool), pose, frame);
+        if (who == "gear") DrawGear(px, frame, left);
+        else if (who == "mouse") DrawMouse(px, frame, pose == Pose.Held);
+        else Draw(px, fx, Of(who), pose, frame);
         AddOutline(px, Outline);
         if (glow)
         {
@@ -106,8 +108,8 @@ public static class Sprites
         }
         AddOutline(fx, Outline);
         for (var i = 0; i < px.Length; i++) if (px[i] == 0) px[i] = fx[i];
-        if (left && tool != Tool.Gear) for (var y = 0; y < H; y++) Array.Reverse(px, y * W, W);
-        return Cache[(tool, pose, frame, left, glow)] = ToBitmap(px, W, H);
+        if (left && who != "gear") for (var y = 0; y < H; y++) Array.Reverse(px, y * W, W);
+        return Cache[(who, pose, frame, left, glow)] = ToBitmap(px, W, H);
     }
 
     static void Draw(uint[] px, uint[] fx, Look k, Pose pose, int f)
@@ -284,14 +286,15 @@ public static class Sprites
     }
 
     public const int ChuteH = 34;       // the lowest rows overlap the hands of the character below
-    static readonly Dictionary<(Tool, bool), Bitmap> Chutes = [];
+    static readonly Dictionary<(string, bool), Bitmap> Chutes = [];
 
     public static Bitmap Chute(Tool tool, bool open)
     {
-        if (Chutes.TryGetValue((tool, open), out var b)) return b;
+        var who = RoleOf(tool);
+        if (Chutes.TryGetValue((who, open), out var b)) return b;
         var px = new uint[W * ChuteH];
         void Dot(int x, int y, uint c) { if (x >= 0 && x < W && y >= 0 && y < ChuteH) px[y * W + x] = c; }
-        var cloth = tool == Tool.Gear ? 0xFFFF6B6B : Of(tool).Scarf;
+        var cloth = tool == Tool.Gear ? 0xFFFF6B6B : Of(who).Scarf;
         double rx = open ? 17 : 8, ry = open ? 13 : 10;
         var top = open ? 1 : 6;
         for (var x = 1; x < W - 1; x++)
@@ -316,7 +319,7 @@ public static class Sprites
                     var start = rx * spread * side;
                     Dot((int)Math.Round(CenterX - .5 + start + (8 * side - start) * t), y, 0xFF9AA3BC);
                 }
-        return Chutes[(tool, open)] = ToBitmap(px, W, ChuteH);
+        return Chutes[(who, open)] = ToBitmap(px, W, ChuteH);
     }
 
     static Bitmap ToBitmap(uint[] px, int w, int h)
@@ -371,13 +374,13 @@ public static class Sprites
 
     static void Head(uint[] px, Look k, int x, int y, bool closed)
     {
-        var eyeRow = Array.FindIndex(k.Head, r => r.Contains('E'));
+        var lid = Array.FindLastIndex(k.Head, r => r.Contains('E'));      // closed eyes keep only their lowest row
         for (var j = 0; j < k.Head.Length; j++)
             for (var i = 0; i < k.Head[j].Length; i++)
             {
                 var ch = k.Head[j][i];
                 if (ch == '.') continue;
-                if (closed && j == eyeRow && (ch is 'E' or 'e')) ch = 'F';
+                if (closed && j < lid && (ch is 'E' or 'e')) ch = 'F';
                 P(px, x + i, y + j, k.Pal[ch]);
             }
     }
