@@ -46,6 +46,7 @@ sealed class SettingsForm : Form
         AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Pixel Workers 설정"; Font = new Font("Malgun Gothic", 10f); BackColor = Ios.Back; ForeColor = Ios.Ink;
         FormBorderStyle = FormBorderStyle.None; TopMost = true; KeyPreview = true; DoubleBuffered = true;
+        if (Overlay.Film) Opacity = 0;
         StartPosition = FormStartPosition.Manual; ShowInTaskbar = false; ClientSize = new Size(Wide, Tall);
 
         Panel Page() => new() { Size = ClientSize, BackColor = Ios.Back };
@@ -241,15 +242,17 @@ sealed class SettingsForm : Form
         }
         Ios.ForceDark = null;
 
-        // Opening, following the gear and closing, outside every screen.
-        var area = new Rectangle(-6000, 0, 1920, 1032);
-        Open(new Settings(), () => { }, new Point(-5000, 984), area); Application.DoEvents();
+        // Opening, following and closing, on the real screen but fully see-through. The stage then takes it to its own gear.
+        var area = Screen.PrimaryScreen!.WorkingArea;
+        Open(new Settings(), () => { }, new Point(900, 984), area);
+        var right = _open!.Location == new Point(900 - _open.Width / 2, 984 - Bubble.Tail - _open.Height);
+        Application.DoEvents();
         var (one, owned) = (_open!.Location, _open.Owner == _open._frame && _open._frame.Visible);
-        Follow(new Point(-4300, 900), area);
+        Follow(new Point(1300, 900), area);
         var two = _open.Location;
         Shut(); Application.DoEvents();
-        for (var i = 0; i < 20; i++) { Open(new Settings(), () => { }, new Point(-5000, 984), area); Application.DoEvents(); Shut(); Application.DoEvents(); }
-        log.Add($"opened {one}, with frame {owned}, followed to {two}, closed {!IsOpen}");
+        for (var i = 0; i < 20; i++) { Open(new Settings(), () => { }, new Point(900, 984), area); Application.DoEvents(); Shut(); Application.DoEvents(); }
+        log.Add($"opened in place {right}, taken to the gear {one}, with frame {owned}, followed to {two}, closed {!IsOpen}");
         sheet.Save(file);
         File.WriteAllLines(file + ".txt", log);
     }
