@@ -20,8 +20,10 @@ jobs:
           dotnet publish Worker.csproj -c Release -o app -p:Version=$version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Compress-Archive -Path app\* -DestinationPath PixelWorkers.zip
+          $sum = (Get-FileHash PixelWorkers.zip -Algorithm SHA256).Hash.ToLower()
+          @{ version = $version; sha256 = $sum } | ConvertTo-Json | Set-Content latest.json    # what running apps look at
       - name: Publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" PixelWorkers.zip --title "${{ github.ref_name }}" --generate-notes
+        run: gh release create "${{ github.ref_name }}" PixelWorkers.zip latest.json --title "${{ github.ref_name }}" --generate-notes

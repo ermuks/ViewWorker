@@ -38,6 +38,7 @@ static class Program
         }
         if (Arg("--sheet") is { } sheet) { SaveSheet(sheet); return; }
 
+        if (Arg("--install") is { } place) { Updater.TakePlace(place, Arg("--after")); return; }
         Updater.Tidy(Arg("--after"));
         using var one = new Mutex(true, "PixelWorkers" + (fake != null ? "-test" : ""), out var first);
         if (!first) return;

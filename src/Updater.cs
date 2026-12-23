@@ -11,8 +11,9 @@ public record Release(Version Version, string Url, string Sha256);
 /// <summary>Finds a newer release on GitHub and puts it in the place of the running files.</summary>
 public class Updater
 {
-    const string Feed = "https://api.github.com/repos/ermuks/ViewWorker/releases/latest";
-    const string Asset = "PixelWorkers.zip", Aside = ".old";
+    // Plain downloads: the GitHub API allows only 60 questions an hour for everyone behind one address.
+    const string Feed = "https://github.com/ermuks/ViewWorker/releases/";
+    const string Asset = "PixelWorkers.zip", Aside = ".old", TempName = "PixelWorkers-";
 
     public static readonly Version Current = Three(typeof(Updater).Assembly.GetName().Version!);
     static readonly string Here = AppContext.BaseDirectory;
@@ -24,6 +25,7 @@ public class Updater
     public Updater(string? testFeed = null)
     {
         _feed = testFeed != null && new Uri(testFeed).IsLoopback ? testFeed : Feed;
+        _http.DefaultRequestHeaders.CacheControl = new CacheControlHeaderValue { NoCache = true };
         _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("PixelWorkers", Current.ToString()));
     }
 
@@ -32,21 +34,23 @@ public class Updater
     {
         try
         {
-            using var doc = JsonDocument.Parse(await _http.GetStringAsync(_feed));
+            using var doc = JsonDocument.Parse(await _http.GetStringAsync(_feed + "latest/download/latest.json"));
             var j = doc.RootElement;
-            if (!Version.TryParse(j.GetProperty("tag_name").GetString()?.TrimStart('v'), out var v) || Three(v) <= Current) return null;
-            foreach (var a in j.GetProperty("assets").EnumerateArray())
-                if (a.GetProperty("name").GetString() == Asset && a.TryGetProperty("digest", out var d) && d.GetString() is { } sum && sum.StartsWith("sha256:"))
-                    return new Release(Three(v), a.GetProperty("browser_download_url").GetString()!, sum[7..]);
+            if (Version.TryParse(j.GetProperty("version").GetString(), out var v) && Three(v) > Current && j.GetProperty("sha256").GetString() is { Length: 64 } sum)
+                return new Release(Three(v), $"{_feed}download/v{Three(v)}/{Asset}", sum);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException) { }
         return null;
     }
 
-    /// <summary>Downloads, checks and swaps in the release, then starts it. Throws with the old version intact if anything fails.</summary>
+    /// <summary>
+    /// Downloads and checks the release, then starts it from a temporary folder to take the place of this app.
+    /// This app must close right after. It never replaces its own file: a single-file program still reads from it while running.
+    /// </summary>
     public async Task Install(Release r, Action<int> progress)
     {
-        var work = Directory.CreateTempSubdirectory("PixelWorkers-").FullName;
+        using (File.Create(Path.Combine(Here, "update.tmp"), 1, FileOptions.DeleteOnClose)) { }     // a folder we may not write to fails here, not halfway
+        var work = Directory.CreateTempSubdirectory(TempName).FullName;
         try
         {
             var zip = Path.Combine(work, Asset);
@@ -73,21 +77,29 @@ public class Updater
             ZipFile.ExtractToDirectory(zip, fresh);             // refuses entries that point outside the folder
             var exe = Path.GetFileName(Environment.ProcessPath!);
             if (!File.Exists(Path.Combine(fresh, exe))) throw new InvalidDataException("The download has no " + exe);
-            Swap(fresh);
-            Restart(exe);
+            Start(Path.Combine(fresh, exe), ["--install", Here, .. Args()]);
         }
-        finally { try { Directory.Delete(work, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
+        catch { Remove(work); throw; }
     }
 
-    /// <summary>Windows lets a running program be renamed but not overwritten, so the old files step aside first.</summary>
-    static void Swap(string fresh)
+    /// <summary>Runs in the new version, from the temporary folder: waits for the old one to close, takes its place and starts there.</summary>
+    public static void TakePlace(string target, string? after)
+    {
+        WaitFor(after);
+        try { Swap(Here, target); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }      // the old version is back in place and offers the update again
+        Start(Path.Combine(target, Path.GetFileName(Environment.ProcessPath!)), Args());
+    }
+
+    /// <summary>The old files step aside first, so that any failure can put them back.</summary>
+    static void Swap(string fresh, string home)
     {
         var undo = new Stack<Action>();
         try
         {
             foreach (var file in Directory.EnumerateFiles(fresh, "*", SearchOption.AllDirectories))
             {
-                var target = Path.Combine(Here, Path.GetRelativePath(fresh, file));
+                var target = Path.Combine(home, Path.GetRelativePath(fresh, file));
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 if (File.Exists(target))
                 {
@@ -105,24 +117,43 @@ public class Updater
         }
     }
 
-    static void Restart(string exe)
+    /// <summary>What this app was started with, without the words that belong to an update.</summary>
+    static List<string> Args()
     {
-        var start = new ProcessStartInfo(Path.Combine(Here, exe)) { UseShellExecute = false };
         var args = Environment.GetCommandLineArgs().Skip(1).ToList();
-        if (args.IndexOf("--after") is >= 0 and var i) args.RemoveRange(i, Math.Min(2, args.Count - i));
-        foreach (var a in args) start.ArgumentList.Add(a);
-        start.ArgumentList.Add("--after"); start.ArgumentList.Add(Environment.ProcessId.ToString());
-        Process.Start(start);
+        foreach (var word in new[] { "--after", "--install" })
+            if (args.IndexOf(word) is >= 0 and var i) args.RemoveRange(i, Math.Min(2, args.Count - i));
+        return args;
     }
 
-    /// <summary>After an update: waits for the old version to leave, then removes its files.</summary>
-    public static void Tidy(string? after)
+    static void Start(string exe, IEnumerable<string> args)
     {
-        if (int.TryParse(after, out var pid))
+        var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() };
+        foreach (var a in args) start.ArgumentList.Add(a);
+        start.ArgumentList.Add("--after"); start.ArgumentList.Add(Environment.ProcessId.ToString());
+        Process.Start(start)?.Dispose();
+    }
+
+    static void WaitFor(string? process)
+    {
+        if (int.TryParse(process, out var pid))
             try { using var p = Process.GetProcessById(pid); p.WaitForExit(15000); }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+    }
+
+    static void Remove(string folder)
+    {
+        try { Directory.Delete(folder, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>After an update: waits for the helper to leave, then removes what the update left behind.</summary>
+    public static void Tidy(string? after)
+    {
+        if (after == null) return;
+        WaitFor(after);
         foreach (var f in Directory.EnumerateFiles(Here, "*" + Aside, SearchOption.AllDirectories))
             try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        foreach (var d in Directory.EnumerateDirectories(Path.GetTempPath(), TempName + "*")) Remove(d);
     }
 
     static Version Three(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build));
