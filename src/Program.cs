@@ -66,7 +66,7 @@ static class Program
                 var q = n % 15 == 0 ? usage.Read() : null;
                 var p = probes.Poll();
                 try { stage.BeginInvoke(() => { if (q != null) stage.Update(q); stage.Update(p); }); } catch (InvalidOperationException) { return; }   // closing
-                if (n % 1800 == 2 && await updater.Check() is { } release)       // soon after the start, then every hour
+                if (n % 300 == 2 && await updater.Check() is { } release)       // soon after the start, then every ten minutes
                     stage.BeginInvoke(() => { stage.Offer(updater, release); if (args.Contains("--update-now")) stage.Install(); });
                 await Task.Delay(2000, stop.Token);
             }
@@ -78,10 +78,10 @@ static class Program
 
     static NotifyIcon Tray(Stage stage)
     {
-        var menu = new ContextMenuStrip();
+        var menu = new Ios.Menu();
         var hide = new ToolStripMenuItem("숨기기") { CheckOnClick = true };
         hide.CheckedChanged += (_, _) => stage.UserHidden = hide.Checked;
-        menu.Items.AddRange([new ToolStripMenuItem("설정", null, (_, _) => stage.OpenSettings()), hide, new ToolStripSeparator(), new ToolStripMenuItem("종료", null, (_, _) => Application.Exit())]);
+        menu.Items.AddRange([new ToolStripMenuItem("설정", null, (_, _) => stage.OpenSettings()), hide, new ToolStripSeparator(), new ToolStripMenuItem("종료", null, (_, _) => Application.Exit()) { Tag = Ios.Red }]);
 
         using var bmp = Sprites.Get(Tool.Gear, Pose.Sit, 0, false).Clone(new Rectangle(Sprites.CenterX - 12, 8, 24, 24), PixelFormat.Format32bppArgb);
         var icon = new NotifyIcon { Icon = System.Drawing.Icon.FromHandle(bmp.GetHicon()), Text = "Pixel Workers", ContextMenuStrip = menu, Visible = true };

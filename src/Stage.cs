@@ -283,7 +283,15 @@ public class Stage : Overlay
         }
     }
 
-    public void OpenSettings() => SettingsForm.Open(_settings, () => { Relayout(); Update(_projects); });
+    public void OpenSettings()
+    {
+        var gear = _actors.Find(a => a.Gear)!;
+        gear.Target = gear.X;                       // stands still while it speaks
+        SettingsForm.Open(_settings, () => { Relayout(); Update(_projects); }, Mouth(gear), _screen.WorkingArea);
+    }
+
+    /// <summary>Where the tail of the bubble ends: just above the gear.</summary>
+    Point Mouth(Actor gear) => new(_screen.Bounds.Left + (int)gear.X, _screen.WorkingArea.Bottom - 24 * S);
 
     void Relayout()
     {
@@ -297,7 +305,7 @@ public class Stage : Overlay
         Bounds = new Rectangle(_screen.Bounds.Left, _screen.WorkingArea.Bottom - height, _screen.Bounds.Width, height);
         _surface?.Dispose();
         _surface = new Surface(Width, Height);
-        foreach (var a in _actors) if (a.Placed) a.X = a.Target = FreeSpot(a, a.Target);
+        foreach (var a in _actors) if (a.Placed && !(a.Gear && SettingsForm.IsOpen)) a.X = a.Target = FreeSpot(a, a.Target);
         _drawn = "";
     }
 
@@ -432,6 +440,7 @@ public class Stage : Overlay
         ShowGauges();
         FindOver();
         foreach (var a in _actors) if (!a.Held) Step(a);
+        if (SettingsForm.IsOpen && _actors.Find(a => a.Gear) is { Held: false, Walking: false } gear) SettingsForm.Follow(Mouth(gear), _screen.WorkingArea);
         Redraw();
     }
 
@@ -484,7 +493,7 @@ public class Stage : Overlay
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left || _over is not { } a) return;
-        if (a.Gear) { OpenSettings(); return; }
+        if (a.Gear) { if (SettingsForm.IsOpen) SettingsForm.Shut(); else OpenSettings(); return; }
         if (a.Mouse) { Install(); return; }
         a.Answered = a.P.Question;                  // it has been heard, so it can stop calling
         Opener.Open(a.P);
@@ -535,7 +544,7 @@ public class Stage : Overlay
 
     void Redraw()
     {
-        var key = string.Join(';', _actors.Select(a => $"{a.P.Key},{a.P.Name},{a.P.Activity},{(int)a.X},{a.Pose},{Frame(a)},{a.Left},{a.Hover},{a.Held}")) + _gaugeOver + string.Join(';', Gauges) + string.Join(';', Gauges.Select(q => q.Old));
+        var key = string.Join(';', _actors.Select(a => $"{a.P.Key},{a.P.Name},{a.P.Activity},{(int)a.X},{a.Pose},{Frame(a)},{a.Left},{a.Hover},{a.Held}")) + SettingsForm.IsOpen + _gaugeOver + string.Join(';', Gauges) + string.Join(';', Gauges.Select(q => q.Old));
         if (key == _drawn) return;     // nothing moved, nothing to paint
         _drawn = key;
         Paint();
@@ -543,6 +552,7 @@ public class Stage : Overlay
 
     void Step(Actor a)
     {
+        if (a.Gear && SettingsForm.IsOpen && !a.Walking) { a.Until = DateTime.Now.AddSeconds(5); return; }
         if (a.Hover && !a.Asleep) { if (!a.Walking) a.Until = DateTime.Now.AddSeconds(3); return; }     // stands still to be read
         if (a.Walking)
         {
@@ -576,7 +586,8 @@ public class Stage : Overlay
             g.DrawImage(Sprites.Get(a.P.Tool, a.Pose, Frame(a), a.Left, a.Hover), new Rectangle(x, top, w, h), 0, 0, Sprites.W, Sprites.H, GraphicsUnit.Pixel);
         }
         foreach (var a in _actors.Where(a => !a.Held).OrderBy(a => a.Hover))
-            if (a.Hover) Label(g, a, a.Helper ? a.P.Name : $"{a.P.Name}  ·  {Says(a)}", 420);
+            if (a.Gear && SettingsForm.IsOpen) continue;
+            else if (a.Hover) Label(g, a, a.Helper ? a.P.Name : $"{a.P.Name}  ·  {Says(a)}", 420);
             else if (a.Mouse && _updating) Label(g, a, a.P.Name, 240);
             else if (a.Busy && !a.Walking) Label(g, a, ShortName(a.P.Name), 140);
         _surface.Show(Handle, Location);

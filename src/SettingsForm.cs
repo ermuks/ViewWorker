@@ -1,5 +1,3 @@
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using Microsoft.Win32;
 
 namespace PixelWorkers;
@@ -8,184 +6,251 @@ namespace PixelWorkers;
 sealed class SettingsForm : Form
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const int Wide = 360, Tall = 584, Bar = 52, Edge = 16;
+    static readonly Tool[] Tools = [Tool.Codex, Tool.Claude, Tool.Antigravity];
     static SettingsForm? _open;
-    static ToolStripDropDown? _drop;
 
-    public static void Open(Settings s, Action changed)
+    readonly Settings _s;
+    readonly Action _apply;
+    readonly Panel _main, _who;
+    readonly System.Windows.Forms.Timer _beat = new() { Interval = 130 };
+    readonly Dictionary<Tool, Ios.Tile> _cards = [];
+    readonly List<Ios.Tile> _crowd = [];
+    readonly Label _title;
+    readonly Bubble _frame = new();
+    readonly List<Ios.Slider> _sliders = [];
+    (Point, Rectangle) _placed;
+    readonly Ios.Switch _shown;
+    Tool _tool;
+
+    public static bool IsOpen => _open != null;
+    public static void Shut() => _open?.Close();
+
+    /// <summary>Keeps the bubble above its character. Waits while a slider is being dragged, so it is not pulled from under the mouse.</summary>
+    public static void Follow(Point tip, Rectangle area)
+    {
+        if (_open is { } f && !f._sliders.Any(q => q.Dragging)) f.Place(tip, area);
+    }
+
+    public static void Open(Settings s, Action changed, Point tip, Rectangle area)
     {
         void Apply() { changed(); try { s.Save(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
-        if (_open == null) { _open = new SettingsForm(s, Apply); _open.FormClosed += (_, _) => _open = null; _open.Show(); }
+        if (_open == null) { _open = new SettingsForm(s, Apply); _open.FormClosed += (_, _) => _open = null; _open.Place(tip, area); _open._frame.Show(); _open.Show(_open._frame); }
         _open.Activate();
     }
 
-    SettingsForm(Settings s, Action Apply)
+    SettingsForm(Settings s, Action apply)
     {
+        (_s, _apply) = (s, apply);
         SuspendLayout();
         AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
-        Text = "Pixel Workers 설정"; Font = new Font("Malgun Gothic", 9.5f);
-        FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; TopMost = true;
-        StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(340, 376);
+        Text = "Pixel Workers 설정"; Font = new Font("Malgun Gothic", 10f); BackColor = Ios.Back; ForeColor = Ios.Ink;
+        FormBorderStyle = FormBorderStyle.None; TopMost = true; KeyPreview = true; DoubleBuffered = true;
+        StartPosition = FormStartPosition.Manual; ShowInTaskbar = false; ClientSize = new Size(Wide, Tall);
 
-        Label Head(string t, int y) => new() { Text = t, Left = 20, Top = y, AutoSize = true, ForeColor = SystemColors.GrayText };
-        Controls.Add(Head("보일 캐릭터", 16));
-        var x = 20;
-        foreach (var tool in new[] { Tool.Codex, Tool.Claude, Tool.Antigravity })
+        Panel Page() => new() { Size = ClientSize, BackColor = Ios.Back };
+        Label Title(string t) => new()
         {
-            var box = new Face { Left = x, Top = 40, Width = 96, Height = 88, Text = tool.ToString(), Opens = true };
-            void Dress() { box.Who = Sprites.RoleOf(tool); box.On = !s.Hidden.Contains(tool); box.Invalidate(); }
-            Dress();
-            box.Click += (_, _) => Pick(box, box.On ? box.Who : null, who =>
-            {
-                if (who == null) s.Hidden.Add(tool);
-                else { s.Hidden.Remove(tool); s.Roles[tool] = who; Sprites.SetRoles(s.Roles); }
-                Dress(); Apply();
-            });
-            Controls.Add(box);
-            x += 102;
+            Text = t, Font = new Font(Font.FontFamily, 11f, FontStyle.Bold), Bounds = new Rectangle(90, 0, Wide - 180, Bar), TextAlign = ContentAlignment.MiddleCenter, ForeColor = Ios.Ink,
+        };
+        Ios.Link Done() { var b = new Ios.Link { Text = "완료", Bounds = new Rectangle(Wide - 76, 8, 60, 36), Where = TextFormatFlags.Right, Font = new Font(Font, FontStyle.Bold) }; b.Click += (_, _) => Close(); return b; }
+
+        // ---- the first page
+        _main = Page();
+        var y = Bar + 4;
+        void Group(params Control[] rows)
+        {
+            var g = new Ios.Group { Left = Edge, Top = y, Width = Wide - 2 * Edge };
+            var at = 2;
+            foreach (var r in rows) { r.SetBounds(Ios.Group.Side, at, g.Width - 2 * Ios.Group.Side, 48); at += 49; g.Controls.Add(r); }
+            g.Height = at + 1;
+            _main.Controls.Add(g);
+            y += g.Height + 16;
         }
 
-        Controls.Add(Head("크기", 146));
-        var value = new Label { Text = s.Zoom.ToString(), Left = 296, Top = 146, AutoSize = true };
-        var size = new TrackBar
+        var top = new Ios.Group { Left = Edge, Top = y, Width = Wide - 2 * Edge, Height = 124 };
+        foreach (var tool in Tools)
         {
-            Minimum = Settings.MinZoom, Maximum = Settings.MaxZoom, Value = s.Zoom, SmallChange = 1, LargeChange = 1, TickFrequency = 1,
-            AutoSize = false, Left = 64, Top = 140, Width = 226, Height = 36,
-        };
-        size.ValueChanged += (_, _) => { s.Zoom = size.Value; value.Text = s.Zoom.ToString(); Apply(); };
-        Controls.AddRange([size, value]);
+            var card = new Ios.Tile { Bounds = new Rectangle(10 + _cards.Count * 104, 10, 100, 104), Text = tool.ToString(), Beat = _cards.Count, Font = new Font(Font.FontFamily, 9.5f) };
+            card.Click += (_, _) => Choose(tool);
+            _cards[tool] = card;
+            top.Controls.Add(card);
+        }
+        _main.Controls.Add(top);
+        y += top.Height + 16;
 
-        var stroll = new CheckBox { Text = "쉴 때 돌아다니기", Left = 20, Top = 180, Width = 300, Height = 28, Checked = s.Stroll };
-        stroll.CheckedChanged += (_, _) => { s.Stroll = stroll.Checked; Apply(); };
-        var gauges = new CheckBox { Text = "남은 사용량 보기", Left = 20, Top = 212, Width = 300, Height = 28, Checked = s.Gauges };
-        gauges.CheckedChanged += (_, _) => { s.Gauges = gauges.Checked; Apply(); };
-        var clearName = Head("투명도", 252);
-        clearName.Left = 40;
-        var clearValue = new Label { Text = $"{s.GaugeClear}%", Left = 290, Top = 252, AutoSize = true };
-        var clear = new TrackBar
-        {
-            Minimum = 0, Maximum = 9, Value = s.GaugeClear / 10, SmallChange = 1, LargeChange = 1, TickFrequency = 1,
-            AutoSize = false, Left = 92, Top = 246, Width = 194, Height = 36, Enabled = s.Gauges,
-        };
-        clear.ValueChanged += (_, _) => { s.GaugeClear = clear.Value * 10; clearValue.Text = $"{s.GaugeClear}%"; Apply(); };
-        gauges.CheckedChanged += (_, _) => clear.Enabled = gauges.Checked;
-        var auto = new CheckBox { Text = "Windows 시작 시 실행", Left = 20, Top = 284, Width = 300, Height = 28 };
+        var size = new Ios.Slider { Text = "크기", Min = Settings.MinZoom, Max = Settings.MaxZoom, Value = s.Zoom };
+        size.Moved += v => { s.Zoom = v; _apply(); };
+        var stroll = new Ios.Switch { Text = "쉴 때 돌아다니기", Checked = s.Stroll };
+        stroll.CheckedChanged += (_, _) => { s.Stroll = stroll.Checked; _apply(); };
+        Group(size, stroll);
+
+        var gauges = new Ios.Switch { Text = "남은 사용량 보기", Checked = s.Gauges };
+        var clear = new Ios.Slider { Text = "투명도", Max = 90, Step = 10, Unit = "%", Value = s.GaugeClear, Enabled = s.Gauges };
+        gauges.CheckedChanged += (_, _) => { s.Gauges = clear.Enabled = gauges.Checked; _apply(); };
+        clear.Moved += v => { s.GaugeClear = v; _apply(); };
+        Group(gauges, clear);
+        _sliders.AddRange([size, clear]);
+
+        var auto = new Ios.Switch { Text = "Windows 시작 시 실행" };
         using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) auto.Checked = k?.GetValue("PixelWorkers") != null;
         auto.CheckedChanged += (_, _) =>
         {
             using var k = Registry.CurrentUser.CreateSubKey(RunKey);
             if (auto.Checked) k.SetValue("PixelWorkers", $"\"{Environment.ProcessPath}\""); else k.DeleteValue("PixelWorkers", false);
         };
-        var quit = new Button { Text = "앱 종료", Left = 230, Top = 328, Width = 90, Height = 32 };
+        var quit = new Ios.Link { Text = "앱 종료", Colour = Ios.Red, Where = TextFormatFlags.Left };
         quit.Click += (_, _) => Application.Exit();
-        Controls.Add(Head("v" + Updater.Current, 336));
-        Controls.AddRange([stroll, gauges, clearName, clear, clearValue, auto, quit]);
+        Group(auto, quit);
+
+        var version = new Label { Text = "v" + Updater.Current, Bounds = new Rectangle(0, y - 8, Wide, 22), TextAlign = ContentAlignment.MiddleCenter, ForeColor = Ios.Faint, Font = new Font(Font.FontFamily, 9f) };
+        var head = Title("설정");
+        _main.Controls.AddRange([version, head, Done()]);
+
+        // ---- who plays one tool
+        _who = Page(); _who.Visible = false;
+        var back = new Ios.Link { Text = "‹ 설정", Bounds = new Rectangle(Edge, 8, 72, 36), Where = TextFormatFlags.Left };
+        back.Click += (_, _) => Back();
+        _title = Title("");
+        var see = new Ios.Group { Left = Edge, Top = Bar + 4, Width = Wide - 2 * Edge, Height = 52 };
+        _shown = new Ios.Switch { Text = "보이기", Bounds = new Rectangle(Ios.Group.Side, 2, see.Width - 2 * Ios.Group.Side, 48) };
+        _shown.CheckedChanged += (_, _) =>
+        {
+            if (_shown.Checked == !s.Hidden.Contains(_tool)) return;       // only the page being filled in
+            if (_shown.Checked) s.Hidden.Remove(_tool); else s.Hidden.Add(_tool);
+            Dress(); _apply();
+        };
+        see.Controls.Add(_shown);
+        var grid = new Ios.Group { Left = Edge, Top = Bar + 72, Width = Wide - 2 * Edge, Height = 6 * 70 + 12 };
+        foreach (var (id, name) in Sprites.Characters)
+        {
+            var i = _crowd.Count;
+            var t = new Ios.Tile { Who = id, AccessibleName = name, Beat = i * 7 + i / 5, Bounds = new Rectangle(7 + i % 5 * 63, 8 + i / 5 * 70, 61, 66) };
+            t.Click += (_, _) => { s.Hidden.Remove(_tool); s.Roles[_tool] = id; Sprites.SetRoles(s.Roles); _apply(); Back(); };
+            _crowd.Add(t); grid.Controls.Add(t);
+        }
+        _who.Controls.AddRange([back, _title, Done(), see, grid]);
+
+        Controls.AddRange([_main, _who]);
+        Dress();
         ResumeLayout(false);
         PerformAutoScale();
-    }
+        using (var shape = Stage.Rounded(0, 0, Width, Height, LogicalToDeviceUnits(Bubble.Radius))) Region = new Region(shape);
 
-    /// <summary>Opens everyone below a card. One click takes a character; the last cell takes none.</summary>
-    static ToolStripDropDown Pick(Control below, string? now, Action<string?> chosen)
-    {
-        const int across = 7;
-        var u = below.Height / 88f;
-        int cell = (int)(56 * u), gap = (int)(6 * u);
-        List<(string? Id, string Name)> all = [.. Sprites.Characters.Select(c => ((string?)c.Id, c.Name)), (null, "안 보이기")];
-        var grid = new Panel { Size = new Size(across * cell + 2 * gap, (all.Count + across - 1) / across * cell + 2 * gap), BackColor = below.Parent!.BackColor };
-        var names = new ToolTip { InitialDelay = 200, ReshowDelay = 50 };
-        var drop = _drop = new ToolStripDropDown { Padding = Padding.Empty, BackColor = grid.BackColor };
-        for (var i = 0; i < all.Count; i++)
+        _beat.Tick += (_, _) =>
         {
-            var (id, name) = all[i];
-            var face = new Face
-            {
-                Bounds = new Rectangle(gap + i % across * cell, gap + i / across * cell, cell - 2, cell - 2),
-                Who = id, On = true, Chosen = id == now, AccessibleName = name,
-            };
-            names.SetToolTip(face, name);
-            face.Click += (_, _) => { drop.Close(); chosen(id); };
-            grid.Controls.Add(face);
-        }
-        drop.Items.Add(new ToolStripControlHost(grid) { Margin = Padding.Empty, Padding = Padding.Empty, AutoSize = false, Size = grid.Size });
-        drop.Closed += (_, _) => below.BeginInvoke(() => { names.Dispose(); drop.Dispose(); });
-        drop.Show(below, new Point(0, below.Height + 2));
-        grid.Controls.OfType<Face>().First(f => f.Chosen).Focus();
-        return drop;
+            foreach (var t in _main.Visible ? _cards.Values.AsEnumerable() : _crowd) if (t.On) { t.Beat++; t.Invalidate(); }
+        };
+        if (Native.AnimationsOn()) _beat.Start();
     }
 
-    /// <summary>For tests: draws the window into a file.</summary>
+    void Place(Point tip, Rectangle area)
+    {
+        if (_placed == (tip, area)) return;
+        _placed = (tip, area);
+        int gap = LogicalToDeviceUnits(10), tail = LogicalToDeviceUnits(Bubble.Tail);
+        Location = new Point(Math.Clamp(tip.X - Width / 2, area.Left + gap, area.Right - gap - Width), Math.Max(area.Top + gap, tip.Y - tail - Height));
+        _frame.Draw(Bounds, tip.X, DeviceDpi / 96f);
+    }
+
+    void Choose(Tool tool)
+    {
+        _tool = tool; _title.Text = tool.ToString();
+        _shown.Checked = !_s.Hidden.Contains(tool);
+        Dress();
+        _who.Visible = true; _main.Visible = false;
+        if (!Overlay.Film) _crowd.First(t => t.Chosen).Focus();
+    }
+
+    void Back()
+    {
+        Dress();
+        _main.Visible = true; _who.Visible = false;
+        if (!Overlay.Film) _cards[_tool].Focus();
+    }
+
+    void Dress()
+    {
+        foreach (var (tool, c) in _cards) { c.Who = Sprites.RoleOf(tool); c.On = !_s.Hidden.Contains(tool); c.Invalidate(); }
+        if (_tool is Tool.Gear or Tool.Mouse) return;
+        foreach (var t in _crowd) { t.Chosen = t.Who == Sprites.RoleOf(_tool); t.On = !_s.Hidden.Contains(_tool); t.Invalidate(); }
+    }
+
+    protected override bool ShowWithoutActivation => Overlay.Film;
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        if (!Overlay.Film && IsHandleCreated) BeginInvoke(Close);           // a click anywhere else puts it away
+    }
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Escape) { if (_who.Visible) Back(); else Close(); }
+        base.OnKeyDown(e);
+    }
+    protected override void Dispose(bool all)
+    {
+        if (all && !_gone)
+        {
+            _gone = true;
+            _beat.Dispose();
+            Owner = null;                       // the frame would otherwise dispose this window once more
+            _frame.Dispose();
+        }
+        base.Dispose(all);
+    }
+    bool _gone;
+
+    /// <summary>For tests: draws both pages, light and dark, and makes the clicks a person makes. Saves no settings.</summary>
     public static void Shoot(string file)
     {
-        var s = new Settings { Hidden = [Tool.Antigravity] };
-        using var f = new SettingsForm(s, () => { }) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, 0) };
-        f.Show(); Application.DoEvents();
-        using var b = new Bitmap(f.Width, f.Height);
-        f.DrawToBitmap(b, new Rectangle(0, 0, f.Width, f.Height));
-        b.Save(file);
-
-        var drop = Pick(f.Controls.OfType<Face>().First(), "fox", _ => { });
-        Application.DoEvents();
-        var grid = ((ToolStripControlHost)drop.Items[0]).Control;
-        using var p = new Bitmap(grid.Width, grid.Height);
-        grid.DrawToBitmap(p, new Rectangle(Point.Empty, grid.Size));
-        p.Save(file + ".pick.png");
-        drop.Close(); Application.DoEvents();
-
-        // The same clicks a person makes: another character for Claude, one for the hidden Antigravity, none for Codex.
-        var cards = f.Controls.OfType<Face>().ToList();
-        foreach (var (card, cell) in new[] { (1, 6), (2, 9), (0, 27) })
+        using var sheet = new Bitmap(4 * (Wide + 60), Tall + 80);
+        var log = new List<string>();
+        using (var g = Graphics.FromImage(sheet))
         {
-            cards[card].PerformClick(); Application.DoEvents();
-            ((ToolStripControlHost)_drop!.Items[0]).Control.Controls.OfType<Face>().ElementAt(cell).PerformClick(); Application.DoEvents();
-        }
-        var again = System.Text.Json.JsonSerializer.Deserialize<Settings>(System.Text.Json.JsonSerializer.Serialize(s))!;
-        File.WriteAllText(file + ".txt", $"roles {string.Join(", ", again.Roles)}; hidden {string.Join(", ", again.Hidden)}; now {Sprites.RoleOf(Tool.Claude)}, {Sprites.RoleOf(Tool.Antigravity)}");
-        Sprites.SetRoles([]);
-    }
-
-    /// <summary>A button that is a character: faded when it is not shown, with a mark when it opens the others.</summary>
-    sealed class Face : Button
-    {
-        public string? Who;
-        public bool On, Chosen, Opens;
-        bool _over;
-
-        public Face()
-        {
-            Cursor = Cursors.Hand;
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        }
-
-        protected override void OnMouseEnter(EventArgs e) { _over = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { _over = false; Invalidate(); base.OnMouseLeave(e); }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            var u = Height / (Opens ? 88f : 54f);
-            g.Clear(Parent!.BackColor);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using var back = new SolidBrush(Color.FromArgb(_over || Chosen ? 100 : Opens && On ? 60 : 24, 128, 134, 160));
-            using var edge = new Pen(Chosen || Focused && ShowFocusCues ? Color.FromArgb(255, 214, 40) : Color.FromArgb(Opens && On ? 200 : 70, 128, 134, 160), (Chosen ? 2.5f : 1.5f) * u);
-            using var box = Stage.Rounded(2, 2, Width - 5, Height - 5, 6 * u);
-            g.FillPath(back, box); g.DrawPath(edge, box);
-
-            using var ink = new Pen(Color.FromArgb(170, 176, 196), 2.5f * u) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            if (Who == null)                                            // nobody: a struck-out circle
+            g.Clear(Color.SlateGray);
+            for (var i = 0; i < 2; i++)
             {
-                float r = 11 * u, cx = Width / 2f, cy = Height / 2f, d = r * .7071f;
-                g.DrawEllipse(ink, cx - r, cy - r, 2 * r, 2 * r); g.DrawLine(ink, cx - d, cy - d, cx + d, cy + d);
-                return;
+                Ios.ForceDark = i == 0;
+                var s = new Settings { Hidden = [Tool.Antigravity], GaugeClear = 40 };
+                var applied = 0;
+                using var f = new SettingsForm(s, () => applied++) ;
+                f._beat.Stop();
+                void Take(int at)
+                {
+                    Application.DoEvents();
+                    f.Place(new Point(-6000 + (at % 2 == 0 ? 60 : 500), 700), new Rectangle(-6000, 0, 1920, 1032));
+                    using var b = new Bitmap(f.Width, f.Height);
+                    f.DrawToBitmap(b, new Rectangle(0, 0, f.Width, f.Height));
+                    g.ResetTransform(); g.TranslateTransform(at * (Wide + 60) + 30 - f.Left, 30 - f.Top);
+                    f._frame.Shoot(g);
+                    using var skin = new TextureBrush(b); skin.TranslateTransform(f.Left, f.Top);
+                    using var shape = Stage.Rounded(f.Left, f.Top, f.Width, f.Height, Bubble.Radius);
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    g.FillPath(skin, shape);
+                }
+                f.Show(); Take(i * 2);
+                f._cards[Tool.Claude].PerformClick(); Take(i * 2 + 1);
+                f._crowd[6].PerformClick(); Application.DoEvents();
+                f._cards[Tool.Antigravity].PerformClick(); f._crowd[9].PerformClick();
+                f._cards[Tool.Codex].PerformClick(); f._shown.Checked = false; f.Back();
+                f._sliders[0].Reach(f._sliders[0].Width); f._sliders[1].Reach(0);
+                var again = System.Text.Json.JsonSerializer.Deserialize<Settings>(System.Text.Json.JsonSerializer.Serialize(s))!;
+                log.Add($"roles {string.Join(", ", again.Roles)}; hidden {string.Join(", ", again.Hidden)}; zoom {again.Zoom}; clear {again.GaugeClear}; back on main {f._main.Visible}; applied {applied}");
+                Sprites.SetRoles([]);
             }
-            using var look = new ImageAttributes();
-            look.SetColorMatrix(new ColorMatrix { Matrix33 = On ? 1 : .3f });
-            var side = 20 * Math.Max(1, (int)Math.Round((Opens ? 2.6 : 2) * u));
-            g.InterpolationMode = InterpolationMode.NearestNeighbor; g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.DrawImage(Sprites.Get(Who, Pose.Walk, 0, false), new Rectangle((Width - side) / 2, Opens ? (int)(3 * u) : (Height - side) / 2, side, side),
-                Sprites.CenterX - 10, 11, 20, 20, GraphicsUnit.Pixel, look);
-            if (!Opens) return;
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(0, (int)(62 * u), Width, (int)(24 * u)), On ? ForeColor : SystemColors.GrayText,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            g.DrawLines(ink, [new PointF(Width - 19 * u, 12 * u), new PointF(Width - 14.5f * u, 16.5f * u), new PointF(Width - 10 * u, 12 * u)]);
         }
+        Ios.ForceDark = null;
+
+        // Opening, following the gear and closing, outside every screen.
+        var area = new Rectangle(-6000, 0, 1920, 1032);
+        Open(new Settings(), () => { }, new Point(-5000, 984), area); Application.DoEvents();
+        var (one, owned) = (_open!.Location, _open.Owner == _open._frame && _open._frame.Visible);
+        Follow(new Point(-4300, 900), area);
+        var two = _open.Location;
+        Shut(); Application.DoEvents();
+        for (var i = 0; i < 20; i++) { Open(new Settings(), () => { }, new Point(-5000, 984), area); Application.DoEvents(); Shut(); Application.DoEvents(); }
+        log.Add($"opened {one}, with frame {owned}, followed to {two}, closed {!IsOpen}");
+        sheet.Save(file);
+        File.WriteAllLines(file + ".txt", log);
     }
 }
