@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0-windows</TargetFramework>
-    <Version>1.3.0</Version>
+    <Version>1.4.0</Version>
     <!-- One file that brings .NET along, so nothing has to be installed first. -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>

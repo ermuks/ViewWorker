@@ -304,9 +304,9 @@ public class Stage : Overlay
         _screen = Screen.PrimaryScreen!;
         _dpi = DeviceDpi / 96.0;
         _font?.Dispose(); _small?.Dispose();
-        _small = new Font("Malgun Gothic", (float)(10.5 * _dpi), FontStyle.Bold, GraphicsUnit.Pixel);
+        _small = new Font("Malgun Gothic", (float)(10.5 * U), FontStyle.Bold, GraphicsUnit.Pixel);
         _font = new Font("Malgun Gothic", (float)(12 * _dpi), FontStyle.Bold, GraphicsUnit.Pixel);
-        var height = Math.Max(Sprites.H * S + (int)(24 * _dpi), (int)(80 * _dpi));     // the gauges need 80 at any size
+        var height = Math.Max(Sprites.H * S + (int)(24 * _dpi), (int)(GaugeTall + 22 * _dpi));     // the gauges and their note
         Bounds = new Rectangle(_screen.Bounds.Left, _screen.WorkingArea.Bottom - height, _screen.Bounds.Width, height);
         _surface?.Dispose();
         _surface = new Surface(Width, Height);
@@ -354,16 +354,21 @@ public class Stage : Overlay
     }
 
     // ---- the plan gauges, at the right end above the clock
-    double Cell => 64 * _dpi;
+    /// <summary>One unit of a gauge in pixels. All of them together never take more than half of the screen.</summary>
+    double U => Math.Min(_dpi * _settings.GaugeSize / 100, _screen.Bounds.Width / 2.0 / Math.Max(1, Gauges.Count * 64));
+    /// <summary>Too small to read a label: only the ring is left, and the mouse still brings up the note.</summary>
+    bool Slim => _settings.GaugeSize < 70;
+    double Cell => (Slim ? 44 : 64) * U;
+    double GaugeTall => (Slim ? 42 : 58) * U;
     List<Gauge> Gauges => _settings.Gauges ? _gauges : [];
     double GaugeRoom => Gauges.Count == 0 ? 0 : Gauges.Count * Cell + 8 * _dpi;
     static readonly Dictionary<Tool, Image> Icons = [];
 
     public void Update(List<Gauge> gauges)
     {
-        var room = GaugeRoom;
+        var was = (GaugeRoom, U);
         _gauges = gauges;
-        if (GaugeRoom != room) Relayout();
+        if ((GaugeRoom, U) != was) Relayout();
     }
 
     internal static Image Logo(Tool t) => Icons.TryGetValue(t, out var i) ? i
@@ -372,7 +377,7 @@ public class Stage : Overlay
     void ShowGauges()
     {
         if (!Visible || Gauges.Count == 0) { if (_bar.Visible) _bar.Hide(); _barDrawn = ""; return; }
-        int w = (int)Math.Ceiling(GaugeRoom), h = (int)(60 * _dpi);
+        int w = (int)Math.Ceiling(GaugeRoom), h = (int)Math.Ceiling(GaugeTall + 2 * _dpi);
         var at = new Rectangle(Right - w, Bottom - h, w, h);
         var alpha = (byte)Math.Round(255 * (100 - _settings.GaugeClear) / 100.0);
         var key = $"{at},{alpha},{string.Join(';', Gauges)},{string.Join(';', Gauges.Select(q => q.Old))}";
@@ -383,12 +388,12 @@ public class Stage : Overlay
 
     void DrawGauges(Graphics g)
     {
-        var u = (float)_dpi;
+        var u = (float)U;
         for (var i = 0; i < Gauges.Count; i++)
         {
             var q = Gauges[i];
             var mid = (float)(Width - GaugeRoom + (i + .5) * Cell);
-            float r = 17 * u, y = Height - 38 * u;
+            float r = 17 * u, y = Height - (Slim ? 21 : 38) * u;
             var dim = q.Old || q.Left == null ? 110 : 255;
             using var disc = new SolidBrush(Color.FromArgb(235, 30, 30, 40));
             using var plate = Rounded(mid - 30.5f * u, Height - 19 * u, 61 * u, 17 * u, 4 * u);
@@ -403,6 +408,7 @@ public class Stage : Overlay
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.DrawImage(Logo(q.Tool), mid - 9 * u, y - 9 * u, 18 * u, 18 * u);
             g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            if (Slim) continue;
             g.FillPath(disc, plate);
             using var ink = new SolidBrush(Color.FromArgb(Math.Max(dim, 170), 255, 255, 255));
             g.DrawString($"{q.Name} {(q.Left is { } l ? $"{l:F0}%" : "?")}", _small, ink, new RectangleF(mid - 34 * u, Height - 19 * u, 68 * u, 17 * u), Centred);
@@ -419,7 +425,7 @@ public class Stage : Overlay
             var text = $"{q.Tool} {q.Name}  ·  " + (q.Left is { } l ? q.Note ?? $"{l:F0}% 남음" : !need ? "앱을 열면 갱신돼요" : "")
                 + (q.Resets is { } t && q.Left != null ? $"  ·  {t.ToLocalTime():M/d HH:mm} 초기화" : "") + (q.Old ? $"  ·  {q.At.ToLocalTime():M/d HH:mm} 기준" : "") + (need ? "  ·  설정에서 연결하기" : "");
             text = text.Replace("  ·    ·  ", "  ·  ");
-            Pillow(g, text, Width - GaugeRoom + (_gaugeOver + .5) * Cell, Height - 78 * _dpi, 420);
+            Pillow(g, text, Width - GaugeRoom + (_gaugeOver + .5) * Cell, Height - GaugeTall - 20 * _dpi, 420);
         }
     }
 
@@ -459,7 +465,7 @@ public class Stage : Overlay
         var floor = _screen.WorkingArea.Bottom;
         if (FakeCursorX is { } fx) { m.X = fx; m.Y = floor - 10; }
         var cell = (int)Math.Floor((m.X - _screen.Bounds.Left - (Width - GaugeRoom)) / Cell);
-        var gauge = m.Y < floor && m.Y > floor - 58 * _dpi && cell >= 0 && cell < Gauges.Count ? cell : -1;
+        var gauge = m.Y < floor && m.Y > floor - Math.Max(GaugeTall, 24 * _dpi) && cell >= 0 && cell < Gauges.Count ? cell : -1;
         var moved = gauge != _gaugeOver;
         _gaugeOver = gauge;
         // Only the nearest character answers to the mouse, also where two of them cross.

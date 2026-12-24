@@ -65,6 +65,7 @@ static class Program
         var settings = Settings.Load();
         if (int.TryParse(Arg("--zoom"), out var zoom)) settings.Zoom = zoom;
         if (int.TryParse(Arg("--clear"), out var clear)) settings.GaugeClear = clear;
+        if (int.TryParse(Arg("--gauge"), out var gauge)) settings.GaugeSize = gauge;
         Overlay.Film = Arg("--film") != null || args.Contains("--unseen");
         using var stage = new Stage(settings);
         if (int.TryParse(Arg("--cursor"), out var cx)) stage.FakeCursorX = cx;

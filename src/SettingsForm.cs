@@ -6,7 +6,7 @@ namespace PixelWorkers;
 sealed class SettingsForm : Form
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const int Wide = 360, Tall = 584, Bar = 52, Edge = 16;
+    const int Wide = 360, Tall = 633, Bar = 52, Edge = 16;
     static readonly Tool[] Tools = [Tool.Codex, Tool.Claude, Tool.Antigravity];
     static SettingsForm? _open;
 
@@ -90,10 +90,12 @@ sealed class SettingsForm : Form
 
         var gauges = new Ios.Switch { Text = "남은 사용량 보기", Checked = s.Gauges };
         var clear = new Ios.Slider { Text = "투명도", Max = 90, Step = 10, Unit = "%", Value = s.GaugeClear, Enabled = s.Gauges };
-        gauges.CheckedChanged += (_, _) => { s.Gauges = clear.Enabled = gauges.Checked; _apply(); };
+        var scale = new Ios.Slider { Text = "크기", Min = 10, Max = 200, Step = 10, Unit = "%", Value = s.GaugeSize, Enabled = s.Gauges };
+        scale.Moved += v => { s.GaugeSize = v; _apply(); };
+        gauges.CheckedChanged += (_, _) => { s.Gauges = scale.Enabled = clear.Enabled = gauges.Checked; _apply(); };
         clear.Moved += v => { s.GaugeClear = v; _apply(); };
-        Group(gauges, clear);
-        _sliders.AddRange([size, clear]);
+        Group(gauges, scale, clear);
+        _sliders.AddRange([size, clear, scale]);
 
         var auto = new Ios.Switch { Text = "Windows 시작 시 실행" };
         using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) auto.Checked = k?.GetValue("PixelWorkers") != null;
@@ -245,9 +247,9 @@ sealed class SettingsForm : Form
                 f._crowd[6].PerformClick(); Application.DoEvents();
                 f._cards[Tool.Antigravity].PerformClick(); f._crowd[9].PerformClick();
                 f._cards[Tool.Codex].PerformClick(); f._shown.Checked = false; f.Back();
-                f._sliders[0].Reach(f._sliders[0].Width); f._sliders[1].Reach(0);
+                f._sliders[0].Reach(f._sliders[0].Width); f._sliders[1].Reach(0); f._sliders[2].Reach(0);
                 var again = System.Text.Json.JsonSerializer.Deserialize<Settings>(System.Text.Json.JsonSerializer.Serialize(s))!;
-                log.Add($"roles {string.Join(", ", again.Roles)}; hidden {string.Join(", ", again.Hidden)}; zoom {again.Zoom}; clear {again.GaugeClear}; back on main {f._main.Visible}; applied {applied}");
+                log.Add($"roles {string.Join(", ", again.Roles)}; hidden {string.Join(", ", again.Hidden)}; zoom {again.Zoom}; clear {again.GaugeClear}; gauge {again.GaugeSize}; back on main {f._main.Visible}; applied {applied}");
                 Sprites.SetRoles([]);
             }
         }
