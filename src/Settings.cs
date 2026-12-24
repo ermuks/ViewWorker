@@ -18,6 +18,8 @@ public class Settings
     public int GaugeSize { get => _size; set => _size = Math.Clamp(value, 10, 200); }
     public Dictionary<Tool, string> Roles { get; set; } = [];
     public HashSet<Tool> Hidden { get; set; } = [];
+    /// <summary>Where the user put each character down, as a part of the screen's width.</summary>
+    public Dictionary<string, double> Homes { get; set; } = [];
 
     static readonly string File = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PixelWorkers", "settings.json");

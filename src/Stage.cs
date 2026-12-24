@@ -260,7 +260,7 @@ public class Stage : Overlay
         else
         {
             m = new Actor(p) { Placed = true };
-            m.X = m.Target = FreeSpot(m, _screen.Bounds.Width / 2.0);
+            m.X = m.Target = FreeSpot(m, Home(m) ?? _screen.Bounds.Width / 2.0);
             _actors.Add(m);
         }
     }
@@ -310,7 +310,7 @@ public class Stage : Overlay
         Bounds = new Rectangle(_screen.Bounds.Left, _screen.WorkingArea.Bottom - height, _screen.Bounds.Width, height);
         _surface?.Dispose();
         _surface = new Surface(Width, Height);
-        foreach (var a in _actors) if (a.Placed && !(a.Gear && SettingsForm.IsOpen)) a.X = a.Target = FreeSpot(a, a.Target);
+        foreach (var a in _actors) if (a.Placed && !(a.Gear && SettingsForm.IsOpen)) a.X = a.Target = FreeSpot(a, Near(a, a.Target));
         _drawn = "";
     }
 
@@ -332,25 +332,48 @@ public class Stage : Overlay
             {
                 // The same project starts at the same place each time, so its place can be learnt.
                 uint h = 2166136261; foreach (var ch in p.Key) h = (h ^ ch) * 16777619;
-                a.X = a.Target = FreeSpot(a, h % 1000 / 1000.0 * _screen.Bounds.Width);
+                a.X = a.Target = FreeSpot(a, Home(a) ?? h % 1000 / 1000.0 * _screen.Bounds.Width);
                 a.Placed = true;
+                MakeWay(a);
             }
-            else if (a.Busy != wasBusy || a.Asleep != wasAsleep) a.Target = FreeSpot(a, a.X);
+            else if (a.Busy != wasBusy || a.Asleep != wasAsleep) a.Target = FreeSpot(a, Near(a, a.X));
         }
     }
 
-    double Room(Actor a) => a.Busy ? Math.Max(Sprites.W * S, 150 * _dpi) : 34 * S;
+    /// <summary>Where the user put it down, if they ever did. It stays around there from then on.</summary>
+    double? Home(Actor a) => _settings.Homes.TryGetValue(a.P.Key, out var part) ? part * _screen.Bounds.Width : null;
+    /// <summary>How far it may stray from there: half of its own body.</summary>
+    double Reach => 12 * S;
+    double Near(Actor a, double x) => Home(a) is { } h ? a.Busy ? h : Math.Clamp(x, h - Reach, h + Reach) : x;
 
-    /// <summary>The place nearest to <paramref name="want"/> where nobody else stands or is heading.</summary>
+    double Desk => Math.Max(Sprites.W * S, 150 * _dpi);
+    double Room(Actor a) => a.Busy ? Desk : 34 * S;
+    /// <summary>What is kept free around a place the user chose: enough to stroll there and to work there.</summary>
+    double Yard(Actor a) => Math.Max(a.Helper ? 0 : Desk, 34 * S + 2 * Reach);
+
+    /// <summary>The place nearest to <paramref name="want"/> where nobody else stands or is heading.
+    /// Whoever was put down by the user comes first: the others keep out of its yard, and it does not mind them.</summary>
     double FreeSpot(Actor me, double want)
     {
         double w = Room(me), max = _screen.Bounds.Width - GaugeRoom - w / 2;
         want = Math.Clamp(want, w / 2, max);
-        for (var d = 0.0; d < _screen.Bounds.Width; d += 4 * S)
-            foreach (var x in new[] { want - d, want + d })
-                if (x >= w / 2 && x <= max && _actors.All(o => o == me || !o.Placed || Math.Abs(o.Target - x) >= (Room(o) + w) / 2))
-                    return x;
+        var put = Home(me) != null;
+        foreach (var yards in put ? new[] { false } : [true, false])        // on a full screen the yards are given up first
+            for (var d = 0.0; d < _screen.Bounds.Width; d += 4 * S)
+                foreach (var x in new[] { want - d, want + d })
+                    if (x >= w / 2 && x <= max && _actors.All(o => o == me || !o.Placed || put && Home(o) == null
+                        || Math.Abs(o.Target - x) >= (Room(o) + w) / 2 && !(yards && InYard(o, x, w))))
+                        return x;
         return want;
+    }
+
+    bool InYard(Actor owner, double x, double w) => Home(owner) is { } h && Math.Abs(h - x) < (Yard(owner) + w) / 2;
+
+    /// <summary>Sends away those who stand where the user has put <paramref name="owner"/>.</summary>
+    void MakeWay(Actor owner)
+    {
+        foreach (var o in _actors)
+            if (o != owner && o.Placed && !o.Held && Home(o) == null && InYard(owner, o.Target, Room(o))) o.Target = FreeSpot(o, o.Target);
     }
 
     // ---- the plan gauges, at the right end above the clock
@@ -531,6 +554,29 @@ public class Stage : Overlay
         return f;
     }
 
+    /// <summary>For tests: many moves without the waiting, with work starting and ending in between. Tells how far each one got from its first place.</summary>
+    internal string Rove(int moves, bool all)
+    {
+        if (all) foreach (var a in _actors) _settings.Homes[a.P.Key] = a.X / _screen.Bounds.Width;
+        var from = _actors.ToDictionary(a => a, a => (Start: Home(a) ?? a.X, Far: 0.0));
+        for (var i = 0; i < moves; i++)
+        {
+            if (i % 500 == 0)
+                Update(_projects.Select(p => p with { Activity = i / 500 % 2 == 1 && p.Key.Contains("p1") ? Activity.Working : Activity.Idle, AppRunning = true, LastActive = DateTimeOffset.Now }).ToList());
+            foreach (var a in _actors)
+            {
+                a.Until = a.CheerUntil = default;
+                Step(a);
+                if (from.TryGetValue(a, out var f)) from[a] = f with { Far = Math.Max(f.Far, Math.Abs(a.X - f.Start)) };
+            }
+        }
+        var then = _projects;                        // gone and back, as after a restart, with the places read from the file's text
+        _settings.Homes = System.Text.Json.JsonSerializer.Deserialize<Settings>(System.Text.Json.JsonSerializer.Serialize(_settings))!.Homes;
+        Update(new List<Project>()); Update(then);
+        var back = string.Join('\n', _actors.Where(a => Home(a) != null).Select(a => $"\nback {a.P.Key} at {a.X:F0}"));
+        return string.Join('\n', from.Select(f => $"{f.Key.P.Key} put={Home(f.Key) != null} from={f.Value.Start:F0} farthest={f.Value.Far:F0} end={f.Key.X:F0}")) + $"\nreach={Reach}{back}";
+    }
+
     void LetGo()
     {
         _press = null;
@@ -547,7 +593,10 @@ public class Stage : Overlay
             _air.Remove(f);
             a.Held = false;
             a.X = Math.Clamp(f.X - _screen.Bounds.Left, 0, _screen.Bounds.Width);
-            a.Target = FreeSpot(a, a.X);            // steps aside if someone already stands there
+            _settings.Homes[a.P.Key] = a.X / _screen.Bounds.Width;
+            if (!Film) try { _settings.Save(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }     // still holds until the end
+            a.Target = FreeSpot(a, a.X);            // only steps aside for another one that was put there
+            MakeWay(a);
             a.Until = DateTime.Now.AddSeconds(_rng.Next(10, 30));
             FindOver(); Redraw();
             f.Dispose();
@@ -577,6 +626,14 @@ public class Stage : Overlay
         }
         else if (_motion && (_settings.Stroll || a.Helper) && !a.Busy && !a.Asleep && !a.Cheering && a.P.Activity == Activity.Idle && DateTime.Now > a.Until)
         {
+            if (Home(a) is { } home)
+            {
+                // With no room close by it stays where it is, unless that brings it nearer.
+                var spot = FreeSpot(a, home + (_rng.NextDouble() * 2 - 1) * Reach);
+                if (Math.Abs(spot - home) <= Math.Max(Reach, Math.Abs(a.X - home))) a.Target = spot;
+                a.Until = DateTime.Now.AddSeconds(_rng.Next(30, 90));
+                return;
+            }
             a.Target = FreeSpot(a, a.X + (a.Helper ? _rng.Next(80, 320) * (_rng.Next(2) * 2 - 1) : _rng.Next(-120, 121)) * S);
             a.Until = DateTime.Now.AddSeconds(_rng.Next(10, 30));
         }

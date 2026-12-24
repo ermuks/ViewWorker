@@ -26,7 +26,7 @@ static class Film
             {
                 log.AppendLine($"{t} x={f?.X:F0} landed={f?.Landed}");
                 if (f is { Landed: false } && (step - 11) % 12 == 0) f.Shoot(g);
-                if (f == null || f.Landed || step > 400) { timer.Stop(); stage.Shoot(g); sheet.Save(file); SettingsForm.Shoot(file + ".settings.png"); File.WriteAllText(file + ".txt", log.ToString()); done(); return; }
+                if (f == null || f.Landed || step > 400) { timer.Stop(); stage.Shoot(g); sheet.Save(file); SettingsForm.Shoot(file + ".settings.png"); File.WriteAllText(file + ".txt", log + stage.Rove(20000, false) + "\n---- all put down\n" + stage.Rove(20000, true)); done(); return; }
                 next = t + 15;
             }
             step++;
