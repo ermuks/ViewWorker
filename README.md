@@ -9,7 +9,7 @@
 - 드래그: 들어서 옮기고, 던지면 날아가다 낙하산을 펴고 내려옵니다
 - 확성기: 답을 기다리거나, 마지막 답변이 질문으로 끝난 프로젝트
 - 톱니바퀴: 더블클릭하면 설정이 말풍선으로 열립니다
-- 오른쪽 끝 원: 요금제의 남은 사용량. 30분 넘게 갱신되지 않은 값은 흐리게 보입니다
+- 오른쪽 끝 원: 요금제의 남은 사용량. 5분마다 갱신하고, 30분 넘게 갱신되지 않은 값은 흐리게 보입니다. 연결이 안 된 도구는 설정의 카드에서 `연결하기`를 누르면 공식 CLI 설치와 로그인으로 이어집니다
 - 메뉴: 작업표시줄 오른쪽 알림 영역의 톱니바퀴 아이콘을 우클릭 (설정, 숨기기, 종료)
 - 다시 빌드: 앱을 종료한 뒤 `dotnet publish -c Release -o app`
 
@@ -21,7 +21,14 @@
 | Claude | `~/.claude/sessions/*.json` | `status`: `busy`, `waiting`, `idle` |
 | Antigravity | `~/.gemini/antigravity/*.db` | 대화 상태와 마지막 단계의 상태 |
 
-남은 사용량은 Codex 대화 기록의 `rate_limits`와 Claude Desktop의 `plan-usage-history.json`에서 읽습니다.
+남은 사용량은 공식 명령줄 도구에 물어봅니다. 로그인은 각 도구가 관리하고, 이 앱은 비밀번호나 토큰을 읽지 않습니다.
+
+| 도구 | 묻는 방법 | 답이 없을 때 |
+|---|---|---|
+| Codex | `codex app-server`의 `account/rateLimits/read` | 대화 기록의 `rate_limits` |
+| Claude | `claude -p /usage` | Claude Desktop의 `plan-usage-history.json` |
+| Antigravity | `agy usage --json` (1.5.22 이상) | 없음 |
+
 설정은 `%LOCALAPPDATA%\PixelWorkers\settings.json`에 저장됩니다.
 
 공식 API가 아니라서 도구가 업데이트되면 `src/Probes.cs`를 고쳐야 할 수 있습니다.

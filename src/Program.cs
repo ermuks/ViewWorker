@@ -5,9 +5,10 @@ namespace PixelWorkers;
 
 static class Program
 {
+    static readonly Tool[] Tools = [Tool.Codex, Tool.Claude, Tool.Antigravity];
 
     // Developer switches: --dump FILE writes the states, --sheet FILE draws every pose, --home DIR reads a fake user folder,
-    // --bench FILE times the polling, --cursor X pretends the mouse is there,
+    // --connect TOOL (with --dump and --home) signs in to an imitation, --bench FILE times the polling, --cursor X pretends the mouse is there,
     // --feed URL (this computer only) replaces GitHub, --update-now accepts the update at once, --unseen shows nothing.
     [STAThread]
     static void Main(string[] args)
@@ -17,10 +18,25 @@ static class Program
         var probes = new Probes(fake ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             fake != null ? Path.Combine(fake, "Local") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), fake != null);
 
+        var home = fake ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var local = fake != null ? Path.Combine(fake, "Local") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var live = new Live(home, local, fake != null);
+        var usage = new Usage(home, local, live);
+
         if (Arg("--dump") is { } dump)
         {
             var lines = probes.Poll().Select(p => $"{p.Tool,-12}{p.Activity,-9}{(p.AppRunning ? "on " : "off")} {p.LastActive.ToLocalTime():MM-dd HH:mm} {p.Name}  -> {Opener.Target(p)}");
-            var left = new Usage(fake ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), fake != null ? Path.Combine(fake, "Local") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)).Read();
+            live.Refresh().Wait();
+            if (Arg("--connect") is { } who && fake != null)                // twice: the first window is lost, the second one works
+            {
+                var t = Enum.Parse<Tool>(who);
+                var states = new List<string> { $"before {live.HookOf(t)}" };
+                var lost = Task.Run(() => live.Connect(t)); Thread.Sleep(3000); states.Add($"window open {live.HookOf(t)}");
+                var again = Task.Run(() => live.Connect(t)); Task.WaitAll(lost, again); states.Add($"after {live.HookOf(t)}");
+                lines = lines.Append("connect " + string.Join(", ", states)).ToList();
+            }
+            var left = usage.Read();
+            lines = lines.Concat(Tools.Select(t => $"{t} {live.LinkOf(t)} {live.HookOf(t)} {live.Errors.GetValueOrDefault(t)}"));
             File.WriteAllLines(dump, lines.Concat(left.Select(q => q.ToString())).Concat(probes.Errors.Select(e => $"ERROR {e.Key} {e.Value}")));
             return;
         }
@@ -57,8 +73,10 @@ static class Program
         using var tray = Tray(stage);
         var updater = new Updater(Arg("--feed"));
 
-        var local = fake != null ? Path.Combine(fake, "Local") : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var usage = new Usage(fake ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), local);
+        void Look() { var q = usage.Read(); try { stage.BeginInvoke(() => stage.Update(q)); } catch (InvalidOperationException) { } }   // closing
+        stage.Hooks = live.HookOf;
+        stage.Connect = t => Task.Run(async () => { await live.Connect(t); Look(); });
+        stage.Opened = () => { if (Tools.Any(t => live.HookOf(t) == Hook.Open)) Task.Run(async () => { await live.Refresh(); Look(); }); };     // signed in elsewhere
         using var stop = new CancellationTokenSource();
         _ = Task.Run(async () =>
         {
@@ -70,6 +88,14 @@ static class Program
                 if (n % 300 == 2 && await updater.Check() is { } release)       // soon after the start, then every ten minutes
                     stage.BeginInvoke(() => { stage.Offer(updater, release); if (args.Contains("--update-now")) stage.Install(); });
                 await Task.Delay(2000, stop.Token);
+            }
+        });
+        _ = Task.Run(async () =>
+        {
+            for (var first = true; !stop.IsCancellationRequested; first = false)
+            {
+                if (first || settings.Gauges) { await live.Refresh(); Look(); }
+                await Task.Delay(settings.Gauges ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(5), stop.Token);
             }
         });
         Application.Run();

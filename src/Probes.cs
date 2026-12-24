@@ -176,8 +176,9 @@ public class Probes(string home, string localAppData, bool ignoreProcesses = fal
                     using var doc = JsonDocument.Parse(ReadShared(file));
                     var j = doc.RootElement;
                     if (!IsAlive(j.GetProperty("pid").GetInt32(), Str(j, "procStart"))) continue;
-                    any = true;
                     var cwd = CleanPath(Str(j, "cwd"));
+                    if (Leaf(cwd) == Live.Place) continue;          // our own question about the usage
+                    any = true;
                     var title = titles.GetValueOrDefault(Str(j, "hostSessionId"), Str(j, "name"));
                     var a = Str(j, "status") switch
                     { "busy" => Activity.Working, "waiting" => Activity.Waiting, _ => Activity.Idle };

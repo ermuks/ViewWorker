@@ -236,6 +236,8 @@ static class Ios
     {
         public string Who = "";
         public bool On = true, Chosen;
+        public Image? Logo;
+        public Hook Hook;                                  // connected: a character; else the way to connect
         public int Beat;                                    // where in the movement this one starts
         bool _over;
 
@@ -250,6 +252,17 @@ static class Ios
             Prepare(this, g);
             Pill(g, _over ? Mix(Cell, Ink, .08) : Cell, 1, 1, Width - 3, Height - 3, 10 * u);
             if (Chosen || Focused && ShowFocusCues) Ring(g, Blue, 2 * u, 1.5f * u, 1.5f * u, Width - 1 - 3 * u, Height - 1 - 3 * u, 9 * u);
+            if (Hook != Hook.Ready)
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(Logo!, Width / 2f - 12 * u, 10 * u, 24 * u, 24 * u);
+                var open = Hook == Hook.Open;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Pill(g, open ? Blue : Track, 10 * u, 41 * u, Width - 21 * u, 26 * u, 13 * u);
+                Words(g, open ? "연결하기" : "연결 중…", Font, new Rectangle(0, (int)(41 * u), Width, (int)(26 * u)), open ? Color.White : Ink, TextFormatFlags.HorizontalCenter);
+                Words(g, Text, Font, new Rectangle(0, Height - (int)(32 * u), Width, (int)(24 * u)), Ink, TextFormatFlags.HorizontalCenter);
+                return;
+            }
             using var look = new System.Drawing.Imaging.ImageAttributes();
             look.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = On ? 1 : .3f });
             var s = Math.Max(1, (int)Math.Round(u));

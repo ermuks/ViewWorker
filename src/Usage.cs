@@ -4,25 +4,32 @@ using Microsoft.Data.Sqlite;
 namespace PixelWorkers;
 
 /// <summary>One limit of a plan. Left is null when the last known figure belongs to a window that is over.</summary>
-public record Gauge(Tool Tool, string Name, double? Left, DateTimeOffset At, DateTimeOffset? Resets)
+public record Gauge(Tool Tool, string Name, double? Left, DateTimeOffset At, DateTimeOffset? Resets, string? Note = null)
 {
     public bool Old => DateTimeOffset.Now - At > TimeSpan.FromMinutes(30);
 }
 
 /// <summary>
-/// What is left of each plan, from figures the apps save themselves. Only limits the plan really has are
+/// What is left of each plan: what the official tools answer, or else the figures the apps saved themselves. Only limits the plan really has are
 /// reported by the apps, so a plan without a 5-hour limit simply yields no such gauge.
 /// </summary>
-public class Usage(string home, string localAppData)
+public class Usage(string home, string localAppData, Live live)
 {
     readonly Dictionary<string, (long Length, JsonElement? Limits, DateTimeOffset At)> _rollouts = [];
 
     public List<Gauge> Read()
     {
         var all = new List<Gauge>();
-        foreach (var read in new Func<IEnumerable<Gauge>>[] { Codex, Claude })
-            try { all.AddRange(read()); }
-            catch (Exception e) when (e is IOException or SqliteException or JsonException or UnauthorizedAccessException or KeyNotFoundException or InvalidOperationException) { }
+        foreach (var (tool, read) in new (Tool, Func<IEnumerable<Gauge>>)[] { (Tool.Codex, Codex), (Tool.Claude, Claude), (Tool.Antigravity, () => []) })
+        {
+            var now = live.Of(tool);
+            try
+            {
+                var saved = now.Count > 0 && !now[0].Old ? [] : read().ToList();
+                all.AddRange(saved.Count > 0 && (now.Count == 0 || saved[0].At > now[0].At) ? saved : now.Select(q => q.Resets < DateTimeOffset.Now ? q with { Left = null } : q));
+            }
+            catch (Exception e) when (e is IOException or SqliteException or JsonException or UnauthorizedAccessException or KeyNotFoundException or InvalidOperationException) { all.AddRange(now); }
+        }
         return all;
     }
 
@@ -46,8 +53,7 @@ public class Usage(string home, string localAppData)
             if (!limits.TryGetProperty(slot, out var w) || w.ValueKind != JsonValueKind.Object) continue;
             var minutes = w.GetProperty("window_minutes").GetInt64();
             DateTimeOffset? resets = w.TryGetProperty("resets_at", out var t) && t.ValueKind == JsonValueKind.Number ? DateTimeOffset.FromUnixTimeSeconds(t.GetInt64()) : null;
-            var name = minutes switch { 300 => "5시간", 10080 => "주간", < 1440 => $"{minutes / 60}시간", _ => $"{minutes / 1440}일" };
-            yield return new Gauge(Tool.Codex, name, resets < DateTimeOffset.Now ? null : Rest(w.GetProperty("used_percent").GetDouble()), newest.At, resets);
+            yield return new Gauge(Tool.Codex, Window(minutes), resets < DateTimeOffset.Now ? null : Rest(w.GetProperty("used_percent").GetDouble()), newest.At, resets);
         }
     }
 
@@ -92,5 +98,6 @@ public class Usage(string home, string localAppData)
                 yield return new Gauge(Tool.Claude, name, DateTimeOffset.Now - at > window ? null : Rest(used.GetDouble()), at, null);
     }
 
-    static double Rest(double used) => Math.Clamp(100 - used, 0, 100);
+    internal static string Window(long minutes) => minutes switch { 300 => "5시간", 10080 => "주간", < 1440 => $"{minutes / 60}시간", _ => $"{minutes / 1440}일" };
+    internal static double Rest(double used) => Math.Clamp(100 - used, 0, 100);
 }

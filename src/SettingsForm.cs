@@ -12,6 +12,8 @@ sealed class SettingsForm : Form
 
     readonly Settings _s;
     readonly Action _apply;
+    readonly Func<Tool, Hook> _hook;
+    readonly Action<Tool> _connect;
     readonly Panel _main, _who;
     readonly System.Windows.Forms.Timer _beat = new() { Interval = 130 };
     readonly Dictionary<Tool, Ios.Tile> _cards = [];
@@ -32,16 +34,16 @@ sealed class SettingsForm : Form
         if (_open is { } f && !f._sliders.Any(q => q.Dragging)) f.Place(tip, area);
     }
 
-    public static void Open(Settings s, Action changed, Point tip, Rectangle area)
+    public static void Open(Settings s, Action changed, Point tip, Rectangle area, Func<Tool, Hook>? hook = null, Action<Tool>? connect = null)
     {
         void Apply() { changed(); try { s.Save(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
-        if (_open == null) { _open = new SettingsForm(s, Apply); _open.FormClosed += (_, _) => _open = null; _open.Place(tip, area); _open._frame.Show(); _open.Show(_open._frame); }
+        if (_open == null) { _open = new SettingsForm(s, Apply, hook ?? (_ => Hook.Ready), connect ?? (_ => { })); _open.FormClosed += (_, _) => _open = null; _open.Place(tip, area); _open._frame.Show(); _open.Show(_open._frame); }
         _open.Activate();
     }
 
-    SettingsForm(Settings s, Action apply)
+    SettingsForm(Settings s, Action apply, Func<Tool, Hook> hook, Action<Tool> connect)
     {
-        (_s, _apply) = (s, apply);
+        (_s, _apply, _hook, _connect) = (s, apply, hook, connect);
         SuspendLayout();
         AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Pixel Workers 설정"; Font = new Font("Malgun Gothic", 10f); BackColor = Ios.Back; ForeColor = Ios.Ink;
@@ -72,7 +74,7 @@ sealed class SettingsForm : Form
         var top = new Ios.Group { Left = Edge, Top = y, Width = Wide - 2 * Edge, Height = 124 };
         foreach (var tool in Tools)
         {
-            var card = new Ios.Tile { Bounds = new Rectangle(10 + _cards.Count * 104, 10, 100, 104), Text = tool.ToString(), Beat = _cards.Count, Font = new Font(Font.FontFamily, 9.5f) };
+            var card = new Ios.Tile { Bounds = new Rectangle(10 + _cards.Count * 104, 10, 100, 104), Text = tool.ToString(), Beat = _cards.Count, Logo = Stage.Logo(tool), Font = new Font(Font.FontFamily, 9.5f) };
             card.Click += (_, _) => Choose(tool);
             _cards[tool] = card;
             top.Controls.Add(card);
@@ -138,11 +140,13 @@ sealed class SettingsForm : Form
         PerformAutoScale();
         using (var shape = Stage.Rounded(0, 0, Width, Height, LogicalToDeviceUnits(Bubble.Radius))) Region = new Region(shape);
 
+        var moves = Native.AnimationsOn();
         _beat.Tick += (_, _) =>
         {
-            foreach (var t in _main.Visible ? _cards.Values.AsEnumerable() : _crowd) if (t.On) { t.Beat++; t.Invalidate(); }
+            if (_cards.Any(c => c.Value.Hook != _hook(c.Key))) Dress();        // connected, or not any more
+            if (moves) foreach (var t in _main.Visible ? _cards.Values.AsEnumerable() : _crowd) if (t.On) { t.Beat++; t.Invalidate(); }
         };
-        if (Native.AnimationsOn()) _beat.Start();
+        _beat.Start();
     }
 
     void Place(Point tip, Rectangle area)
@@ -156,6 +160,7 @@ sealed class SettingsForm : Form
 
     void Choose(Tool tool)
     {
+        if (_hook(tool) != Hook.Ready) { _connect(tool); Dress(); return; }
         _tool = tool; _title.Text = tool.ToString();
         _shown.Checked = !_s.Hidden.Contains(tool);
         Dress();
@@ -172,7 +177,7 @@ sealed class SettingsForm : Form
 
     void Dress()
     {
-        foreach (var (tool, c) in _cards) { c.Who = Sprites.RoleOf(tool); c.On = !_s.Hidden.Contains(tool); c.Invalidate(); }
+        foreach (var (tool, c) in _cards) { c.Who = Sprites.RoleOf(tool); c.On = !_s.Hidden.Contains(tool); c.Hook = _hook(tool); c.Invalidate(); }
         if (_tool is Tool.Gear or Tool.Mouse) return;
         foreach (var t in _crowd) { t.Chosen = t.Who == Sprites.RoleOf(_tool); t.On = !_s.Hidden.Contains(_tool); t.Invalidate(); }
     }
@@ -204,7 +209,7 @@ sealed class SettingsForm : Form
     /// <summary>For tests: draws both pages, light and dark, and makes the clicks a person makes. Saves no settings.</summary>
     public static void Shoot(string file)
     {
-        using var sheet = new Bitmap(4 * (Wide + 60), Tall + 80);
+        using var sheet = new Bitmap(4 * (Wide + 60), Tall + 180);
         var log = new List<string>();
         using (var g = Graphics.FromImage(sheet))
         {
@@ -214,7 +219,8 @@ sealed class SettingsForm : Form
                 Ios.ForceDark = i == 0;
                 var s = new Settings { Hidden = [Tool.Antigravity], GaugeClear = 40 };
                 var applied = 0;
-                using var f = new SettingsForm(s, () => applied++) ;
+                var hooks = new Dictionary<Tool, Hook> { [Tool.Codex] = Hook.Ready, [Tool.Claude] = Hook.Ready, [Tool.Antigravity] = Hook.Ready };
+                using var f = new SettingsForm(s, () => applied++, t => hooks[t], t => { hooks[t] = Hook.Busy; log.Add($"connect {t}"); }) ;
                 f._beat.Stop();
                 void Take(int at)
                 {
@@ -229,7 +235,12 @@ sealed class SettingsForm : Form
                     g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                     g.FillPath(skin, shape);
                 }
-                f.Show(); Take(i * 2);
+                if (i == 1) (hooks[Tool.Claude], hooks[Tool.Antigravity]) = (Hook.Open, Hook.Open);
+                f.Show(); f.Dress();
+                if (i == 1) { f._cards[Tool.Antigravity].PerformClick(); log.Add($"asked, still on main {f._main.Visible}, card {f._cards[Tool.Antigravity].Hook}"); }
+                Take(i * 2);
+                (hooks[Tool.Claude], hooks[Tool.Antigravity]) = (Hook.Ready, Hook.Ready);
+                f.Dress();
                 f._cards[Tool.Claude].PerformClick(); Take(i * 2 + 1);
                 f._crowd[6].PerformClick(); Application.DoEvents();
                 f._cards[Tool.Antigravity].PerformClick(); f._crowd[9].PerformClick();

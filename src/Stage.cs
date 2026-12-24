@@ -287,8 +287,13 @@ public class Stage : Overlay
     {
         var gear = _actors.Find(a => a.Gear)!;
         gear.Target = gear.X;                       // stands still while it speaks
-        SettingsForm.Open(_settings, () => { Relayout(); Update(_projects); }, Mouth(gear), _screen.WorkingArea);
+        SettingsForm.Open(_settings, () => { Relayout(); Update(_projects); }, Mouth(gear), _screen.WorkingArea, Hooks, Connect);
+        Opened();
     }
+    /// <summary>Whether each tool is connected, how to connect it, and a chance to look again when the settings open.</summary>
+    public Func<Tool, Hook> Hooks = _ => Hook.Ready;
+    public Action<Tool> Connect = _ => { };
+    public Action Opened = () => { };
 
     /// <summary>Where the tail of the bubble ends: just above the gear.</summary>
     Point Mouth(Actor gear) => new(_screen.Bounds.Left + (int)gear.X, _screen.WorkingArea.Bottom - 24 * S);
@@ -349,7 +354,7 @@ public class Stage : Overlay
     }
 
     // ---- the plan gauges, at the right end above the clock
-    double Cell => 60 * _dpi;
+    double Cell => 64 * _dpi;
     List<Gauge> Gauges => _settings.Gauges ? _gauges : [];
     double GaugeRoom => Gauges.Count == 0 ? 0 : Gauges.Count * Cell + 8 * _dpi;
     static readonly Dictionary<Tool, Image> Icons = [];
@@ -361,7 +366,7 @@ public class Stage : Overlay
         if (GaugeRoom != room) Relayout();
     }
 
-    static Image Logo(Tool t) => Icons.TryGetValue(t, out var i) ? i
+    internal static Image Logo(Tool t) => Icons.TryGetValue(t, out var i) ? i
         : Icons[t] = Image.FromStream(typeof(Stage).Assembly.GetManifestResourceStream(t + ".png")!);
 
     void ShowGauges()
@@ -386,7 +391,7 @@ public class Stage : Overlay
             float r = 17 * u, y = Height - 38 * u;
             var dim = q.Old || q.Left == null ? 110 : 255;
             using var disc = new SolidBrush(Color.FromArgb(235, 30, 30, 40));
-            using var plate = Rounded(mid - 28 * u, Height - 19 * u, 56 * u, 17 * u, 4 * u);
+            using var plate = Rounded(mid - 30.5f * u, Height - 19 * u, 61 * u, 17 * u, 4 * u);
             g.FillEllipse(disc, mid - r - 2 * u, y - r - 2 * u, 2 * r + 4 * u, 2 * r + 4 * u);
             using (var track = new Pen(Color.FromArgb(255, 70, 72, 88), 4 * u)) g.DrawEllipse(track, mid - r + 2 * u, y - r + 2 * u, 2 * r - 4 * u, 2 * r - 4 * u);
             if (q.Left is > 0 and var left)
@@ -410,8 +415,10 @@ public class Stage : Overlay
         if (_gaugeOver >= 0 && _gaugeOver < Gauges.Count)
         {
             var q = Gauges[_gaugeOver];
-            var text = $"{q.Tool} {q.Name}  ·  " + (q.Left is { } l ? $"{l:F0}% 남음" : "앱을 열면 갱신돼요")
-                + (q.Resets is { } t && q.Left != null ? $"  ·  {t.ToLocalTime():M/d HH:mm} 초기화" : "") + (q.Old ? $"  ·  {q.At.ToLocalTime():M/d HH:mm} 기준" : "");
+            var need = q.Old && Hooks(q.Tool) != Hook.Ready;
+            var text = $"{q.Tool} {q.Name}  ·  " + (q.Left is { } l ? q.Note ?? $"{l:F0}% 남음" : !need ? "앱을 열면 갱신돼요" : "")
+                + (q.Resets is { } t && q.Left != null ? $"  ·  {t.ToLocalTime():M/d HH:mm} 초기화" : "") + (q.Old ? $"  ·  {q.At.ToLocalTime():M/d HH:mm} 기준" : "") + (need ? "  ·  설정에서 연결하기" : "");
+            text = text.Replace("  ·    ·  ", "  ·  ");
             Pillow(g, text, Width - GaugeRoom + (_gaugeOver + .5) * Cell, Height - 78 * _dpi, 420);
         }
     }
